@@ -4,6 +4,81 @@ A small Jira-style bug tracker: projects, bugs with severity/priority/status, as
 
 Stack: Node 20, Express, SQLite (`better-sqlite3`), plain HTML/JS frontend (SortableJS for drag and drop).
 
+## How it works
+
+Think of a restaurant: the browser is the dining room, the server is the kitchen, and the database is the storage room.
+
+- **Frontend (FE):** what you see and click in the browser. Files in `public/` (`index.html`, `app.js`, `style.css`). It stores nothing; it shows data and sends your actions to the backend.
+- **Backend (BE):** the program in `server.js` (Node + Express). It checks who you are, applies the rules, and reads or writes the database. The browser talks to it through the API (messages like `GET /api/bugs` or `PATCH /api/bugs/5`).
+- **Database:** `data/bugtracker.db` (SQLite) keeps users, projects, bugs, comments and history. Screenshots are image files in `data/uploads/`, daily copies of the database are in `data/backups/`.
+
+```
+ BROWSER (Frontend)              SERVER (Backend)               STORAGE
++------------------+            +--------------------+         +---------------------+
+|  public/         |  1 request |  server.js         | 3 read  |  data/              |
+|                  | ---------> |  (Node + Express)  | ------> |   bugtracker.db     |
+|  Login, Board,   |            |                    |  /write |    users, projects, |
+|  List, Dashboard,| <--------- |  - checks login    | <------ |    bugs, comments,  |
+|  Bug page        |  2 answer  |  - applies rules   |  4 data |    activity         |
+|                  |            |  - saves + history |         |   uploads/ (images) |
++------------------+            +---------+----------+         |   backups/ (daily)  |
+                                          |                    +---------------------+
+                                          | 5 notify (optional)
+                                          v
+                                 +--------------------+
+                                 |  Slack / Discord   |
+                                 |  (WEBHOOK_URL set) |
+                                 +--------------------+
+```
+
+**What happens when you drag a card to Done**
+
+```
+ You drag the card
+      |
+      v
+ [Browser]  PATCH /api/bugs/5  { status: "done" }  + your login cookie
+      |
+      v
+ [Server]   1. Is the cookie valid?        no -> 401 not signed in
+            2. Is "done" a real status?    no -> 400 bad request
+            3. Save to the database
+            4. Add a line to the activity history
+            5. Post to Slack (only if WEBHOOK_URL is set)
+      |
+      v
+ [Browser]  reloads the board, the card is in the Done column
+```
+
+**How login works**
+
+```
+ Email + password --> Server compares with the stored hash (never plain text)
+                         |
+              match      |      no match
+                |        |         |
+                v                  v
+   Server creates a random     "Invalid email or password"
+   ticket (cookie, 7 days)     (10 failures in 15 min blocks that IP)
+                |
+                v
+   Browser sends the cookie with every later request,
+   so you stay signed in
+```
+
+**Where each part lives**
+
+| Part | Files | Job |
+|---|---|---|
+| Frontend | `public/index.html`, `app.js`, `style.css` | What you see and click |
+| Backend | `server.js` | Rules, login and the API |
+| Database | `db.js`, `data/bugtracker.db` | The tables and the saved data (also upgrades older databases on start) |
+| Uploads and backups | `data/uploads/`, `data/backups/` | Screenshots and daily copies |
+| Tests | `test/api.test.js` | Checks the backend still works after changes |
+| Deploy | `Dockerfile`, `render.yaml` | Packaging it to run on a host |
+
+Words you will hear: **API** is the set of messages the browser can send the server. A **cookie** is a small ticket in the browser that proves you are signed in. A **hash** is a one-way scramble of a password. A **webhook** is a private web address the server posts messages to. **Deploy** means putting the app on a hosting computer so the whole team can open one web address.
+
 ## Run locally
 
 ```
