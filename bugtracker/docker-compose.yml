@@ -1,0 +1,42 @@
+# Production setup for a single server (e.g. an AWS EC2 instance).
+# Caddy terminates HTTPS and forwards to the app. Only ports 80 and 443 are published; the app itself is not exposed.
+# Needs a .env file next to this file (copy .env.example) with at least DOMAIN, ADMIN_EMAIL and ADMIN_PASSWORD.
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      PORT: "3000"
+      COOKIE_SECURE: "true"
+      TRUST_PROXY: "1"
+    volumes:
+      - bugtracker-data:/data
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env, e.g. bugs.yourcompany.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  bugtracker-data:
+  caddy-data:
+  caddy-config:

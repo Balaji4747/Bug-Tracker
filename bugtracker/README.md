@@ -75,7 +75,7 @@ Think of a restaurant: the browser is the dining room, the server is the kitchen
 | Database | `db.js`, `data/bugtracker.db` | The tables and the saved data (also upgrades older databases on start) |
 | Uploads and backups | `data/uploads/`, `data/backups/` | Screenshots and daily copies |
 | Tests | `test/api.test.js` | Checks the backend still works after changes |
-| Deploy | `Dockerfile`, `render.yaml` | Packaging it to run on a host |
+| Deploy | `Dockerfile`, `docker-compose.yml`, `Caddyfile`, `render.yaml` | Packaging it to run on a host (AWS or Render) |
 
 Words you will hear: **API** is the set of messages the browser can send the server. A **cookie** is a small ticket in the browser that proves you are signed in. A **hash** is a one-way scramble of a password. A **webhook** is a private web address the server posts messages to. **Deploy** means putting the app on a hosting computer so the whole team can open one web address.
 
@@ -121,6 +121,48 @@ Required for a real deployment:
 - Set `ADMIN_PASSWORD` through the host's secret settings, not in the repo. After first login, change it on the Account page.
 
 The Docker image has not been built or deployed from this repo yet; do a first deploy with a throwaway admin password and check `/healthz`.
+
+## Deploy on AWS (EC2) with HTTPS
+
+Uses `docker-compose.yml` (the app plus Caddy, which gets and renews the HTTPS certificate automatically) and `Caddyfile`.
+
+1. **Launch an EC2 instance** (Ubuntu 22.04 or 24.04, t3.small is plenty) with an EBS volume of at least 10 GB.
+2. **Security group inbound rules:** 443 from anywhere, 80 from anywhere (certificate issuing and HTTPS redirect), 22 from your IP only. Do **not** open 3000.
+3. **Point a domain at it:** create a DNS `A` record (for example `bugs.yourcompany.com`) pointing to the instance's public IP. Use an Elastic IP so the address does not change on restart. Wait until the name resolves before starting the app.
+4. **Install Docker** on the instance:
+   ```
+   curl -fsSL https://get.docker.com | sudo sh
+   sudo usermod -aG docker $USER      # then log out and back in
+   ```
+5. **Get the code and configure it:**
+   ```
+   git clone https://github.com/Balaji4747/Bug-Tracker.git
+   cd Bug-Tracker/bugtracker
+   cp .env.example .env
+   nano .env        # set DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD (and optionally WEBHOOK_URL, APP_URL, BRAND_*)
+   chmod 600 .env
+   ```
+   Never commit `.env`. `COOKIE_SECURE=true` and `TRUST_PROXY=1` are already set by the compose file.
+6. **Start it:**
+   ```
+   docker compose up -d --build
+   docker compose logs -f
+   ```
+   Open `https://<your domain>/healthz`. It should return `{"ok":true}`. Then sign in as the admin and change the password on the Account page.
+7. **Update later:**
+   ```
+   git pull
+   docker compose up -d --build
+   ```
+   Data lives in the `bugtracker-data` Docker volume and survives rebuilds and restarts.
+
+After the first start you can delete `ADMIN_PASSWORD` from `.env`; it is only used while the database is empty.
+
+**Back up the data:** enable regular EBS snapshots (AWS Backup or Data Lifecycle Manager) for the instance's volume. That covers the database, the daily `backups/` copies and the screenshots in one go. The app also keeps its own daily database snapshots, but they sit on the same disk.
+
+**Troubleshooting:** if the site shows a certificate error, check that the DNS record resolves to this instance and that ports 80 and 443 are open, then run `docker compose logs caddy`. If login works on the page but you are signed out immediately, `COOKIE_SECURE=true` is being used over plain HTTP: use the HTTPS address.
+
+This setup has not been run on a real instance yet. Do a first pass with a throwaway admin password.
 
 ## Backups
 - A consistent snapshot of the database is written to `DATA_DIR/backups` about once a day; the newest `BACKUP_KEEP` (default 7) are kept. Set `BACKUP_KEEP=0` to turn this off.
